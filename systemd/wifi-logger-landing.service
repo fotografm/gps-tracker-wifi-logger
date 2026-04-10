@@ -1,0 +1,19 @@
+[Unit]
+Description=WiFi Logger — landing page (port 80)
+After=wifi-logger-web.service wifi-logger-gps-web.service network.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/home/user/wifi-logger
+
+ExecStart=/home/user/wifi-logger/venv/bin/python3 /home/user/wifi-logger/landing.py
+
+Restart=on-failure
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=wifi-logger-landing
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,20 @@
+[Unit]
+Description=WiFi Logger — 3D satellite skymap (port 8093)
+After=wifi-logger-gps-web.service network.target
+Wants=wifi-logger-gps-web.service
+
+[Service]
+Type=simple
+User=user
+WorkingDirectory=/home/user/wifi-logger
+
+ExecStart=/home/user/wifi-logger/venv/bin/python3 /home/user/wifi-logger/skymap3d.py
+
+Restart=on-failure
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=wifi-logger-skymap3d
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,748 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>WiFi Logger</title>
+<link rel="stylesheet" href="/static/leaflet.css">
+<style>
+  :root {
+    --bg:       #0f0f1a;
+    --surface:  #1a1a2e;
+    --border:   #2a2a4a;
+    --text:     #d0d0e8;
+    --muted:    #7070a0;
+    --accent:   #4a90e2;
+    --green:    #4ade80;
+    --yellow:   #fbbf24;
+    --red:      #f87171;
+    --blue:     #60a5fa;
+    --grey:     #6b7280;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: var(--bg); color: var(--text);
+    font-family: 'JetBrains Mono', 'Fira Code', monospace;
+    font-size: 13px; display: flex; flex-direction: column; height: 100vh; overflow: hidden;
+  }
+
+  /* ── Header ── */
+  header {
+    background: var(--surface); border-bottom: 1px solid var(--border);
+    padding: 8px 16px; display: flex; align-items: center;
+    flex-wrap: wrap; gap: 12px; flex-shrink: 0;
+  }
+  header h1   { font-size: 15px; color: var(--accent); white-space: nowrap; }
+  .stat       { color: var(--muted); white-space: nowrap; }
+  .stat span  { color: var(--text); font-weight: bold; }
+  .gps-fix    { color: var(--green); }
+  .gps-nofix  { color: var(--red); }
+  #countdown  { color: var(--muted); white-space: nowrap; }
+  #shutdown-btn {
+    margin-left: auto; background: #7f1d1d; color: #fca5a5;
+    border: 1px solid #991b1b; padding: 4px 12px; border-radius: 4px;
+    cursor: pointer; font-size: 12px; white-space: nowrap; font-family: inherit;
+  }
+  #shutdown-btn:hover { background: #991b1b; }
+
+  /* ── Modal ── */
+  .modal-overlay {
+    display: none; position: fixed; inset: 0;
+    background: rgba(0,0,0,0.7); z-index: 1000;
+    align-items: center; justify-content: center;
+  }
+  .modal-overlay.active { display: flex; }
+  .modal {
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: 8px; padding: 28px 32px; min-width: 280px; text-align: center;
+  }
+  .modal h2 { color: var(--red); margin-bottom: 8px; font-size: 15px; }
+  .modal p  { color: var(--muted); margin-bottom: 24px; font-size: 12px; }
+  .modal-btns { display: flex; gap: 10px; justify-content: center; }
+  .modal-btns button {
+    padding: 7px 20px; border-radius: 4px; font-size: 13px;
+    cursor: pointer; border: none; font-family: inherit;
+  }
+  .btn-cancel   { background: var(--border); color: var(--text); }
+  .btn-reboot   { background: #92400e; color: #fcd34d; }
+  .btn-shutdown { background: #7f1d1d; color: #fca5a5; }
+  .btn-cancel:hover   { background: #3a3a5a; }
+  .btn-reboot:hover   { background: #b45309; }
+  .btn-shutdown:hover { background: #991b1b; }
+
+  /* ── Map ── */
+  #map { flex: 0 0 38vh; width: 100%; flex-shrink: 0; }
+
+  /* ── Toolbar ── */
+  .toolbar {
+    background: var(--surface); border-bottom: 1px solid var(--border);
+    padding: 6px 16px; display: flex; align-items: center; gap: 10px;
+    flex-wrap: wrap; flex-shrink: 0;
+  }
+  .filter-group { display: flex; align-items: center; gap: 6px; }
+  #ssid-search {
+    background: var(--bg); color: var(--text);
+    border: 1px solid var(--border); border-radius: 4px;
+    padding: 4px 10px; font-family: inherit; font-size: 12px;
+    width: 180px; outline: none; transition: border-color 0.15s;
+  }
+  #ssid-search:focus   { border-color: var(--accent); }
+  #ssid-search::placeholder { color: var(--muted); }
+  #search-clear {
+    background: none; border: none; color: var(--muted); cursor: pointer;
+    font-size: 14px; padding: 0 2px; display: none;
+  }
+  #search-clear:hover { color: var(--text); }
+  #enc-filter {
+    background: var(--bg); color: var(--text);
+    border: 1px solid var(--border); border-radius: 4px;
+    padding: 4px 8px; font-family: inherit; font-size: 12px;
+    outline: none; cursor: pointer;
+  }
+  #enc-filter:focus { border-color: var(--accent); }
+  #search-count { font-size: 11px; color: var(--muted); white-space: nowrap; }
+  .toolbar-right { margin-left: auto; display: flex; align-items: center; gap: 10px; }
+  button.tool-btn {
+    background: var(--accent); color: #fff; border: none;
+    padding: 5px 14px; border-radius: 4px; cursor: pointer; font-size: 12px;
+    white-space: nowrap; font-family: inherit;
+  }
+  button.tool-btn:disabled { background: var(--grey); cursor: default; }
+  #centre-btn {
+    background: #1e3a2f; color: var(--green); border: 1px solid #2d5a40;
+    padding: 5px 12px; border-radius: 4px; cursor: pointer; font-size: 12px;
+    white-space: nowrap; font-family: inherit;
+  }
+  #centre-btn.following {
+    background: #1a2e1a; color: #86efac; border-color: var(--green);
+    animation: pulse-border 2s ease-in-out infinite;
+  }
+  @keyframes pulse-border {
+    0%,100% { border-color: var(--green); } 50% { border-color: #166534; }
+  }
+  #follow-indicator { font-size: 11px; color: var(--muted); white-space: nowrap; }
+  #follow-indicator.active { color: var(--green); }
+  #cache-progress { color: var(--muted); font-size: 12px; }
+  .progress-bar-wrap { height: 6px; background: var(--border); border-radius: 3px; min-width: 80px; display: none; }
+  .progress-bar-wrap.active { display: block; }
+  .progress-bar { height: 100%; background: var(--accent); border-radius: 3px; width: 0%; transition: width 0.4s; }
+
+  /* ── AP table ── */
+  .table-wrap { flex: 1; overflow-y: auto; background: var(--bg); min-height: 0; }
+  table { width: 100%; border-collapse: collapse; }
+  thead th {
+    position: sticky; top: 0; background: var(--surface);
+    border-bottom: 1px solid var(--border); padding: 6px 10px;
+    text-align: left; color: var(--muted); font-weight: normal; white-space: nowrap;
+  }
+  tbody tr {
+    cursor: pointer; transition: background 0.1s;
+  }
+  tbody tr:hover   { background: #1e1e36; }
+  tbody tr.selected { background: #1a2a40; outline: 1px solid var(--accent); outline-offset: -1px; }
+  tbody td { padding: 5px 10px; border-bottom: 1px solid var(--border); white-space: nowrap; }
+  .hidden-ssid { color: var(--muted); font-style: italic; }
+  .sig-good { color: var(--green); }
+  .sig-ok   { color: var(--yellow); }
+  .sig-weak { color: var(--red); }
+  .badge { display: inline-block; padding: 1px 6px; border-radius: 3px; font-size: 11px; font-weight: bold; color: #fff; }
+  .band { display: inline-block; padding: 1px 5px; border-radius: 3px; font-size: 11px; background: var(--border); color: var(--muted); }
+  .band-5  { background: #1e3a5f; color: var(--blue); }
+  .band-24 { background: #1e3a2f; color: var(--green); }
+  .fix-yes { color: var(--green); }
+  .fix-no  { color: var(--border); }
+  .no-results { color: var(--muted); padding: 20px; text-align: center; font-style: italic; }
+
+  /* ── Detail panel ── */
+  #detail-panel {
+    flex-shrink: 0;
+    height: 0; overflow: hidden;
+    background: #0d0d1e; border-top: 2px solid var(--accent);
+    transition: height 0.25s ease;
+  }
+  #detail-panel.open { height: 320px; }
+
+  .detail-inner {
+    height: 100%; display: flex; flex-direction: column; overflow: hidden;
+  }
+
+  /* Detail header row */
+  .detail-header {
+    display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap;
+    padding: 8px 14px 6px; flex-shrink: 0;
+    border-bottom: 1px solid var(--border);
+  }
+  .detail-ssid  { font-size: 15px; color: var(--accent); font-weight: bold; }
+  .detail-bssid { font-family: monospace; font-size: 12px; color: var(--muted); }
+  .detail-close {
+    margin-left: auto; background: none; border: none;
+    color: var(--muted); cursor: pointer; font-size: 16px; padding: 0 4px;
+  }
+  .detail-close:hover { color: var(--text); }
+
+  /* Technical row */
+  .detail-tech {
+    display: flex; gap: 0; flex-shrink: 0;
+    border-bottom: 1px solid var(--border);
+    flex-wrap: wrap;
+  }
+  .dt-block {
+    padding: 6px 14px; border-right: 1px solid var(--border);
+    min-width: 0;
+  }
+  .dt-block:last-child { border-right: none; }
+  .dt-block label {
+    display: block; font-size: 10px; color: var(--muted);
+    text-transform: uppercase; letter-spacing: 0.06em; margin-bottom: 3px;
+  }
+  .dt-block .dtv { font-size: 12px; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 220px; }
+  .dt-block .dtv.manuf { color: var(--green); font-weight: bold; }
+  .dt-block .dtv.oui   { color: var(--muted); font-family: monospace; }
+  .dt-block .dtv.gen   { color: var(--yellow); }
+
+  /* Capability flag badges */
+  .cap-flags { display: flex; flex-wrap: wrap; gap: 3px; padding: 5px 14px; flex-shrink: 0; border-bottom: 1px solid var(--border); }
+  .cap-flag {
+    font-size: 10px; padding: 1px 6px; border-radius: 3px;
+    background: #1a2a40; color: #7090c0; border: 1px solid #2a3a5a;
+    white-space: nowrap;
+  }
+  .cap-flag.highlight { background: #1a3a2a; color: var(--green); border-color: #2a5a3a; }
+
+  /* Stats row */
+  .detail-stats {
+    display: flex; gap: 20px; flex-wrap: wrap;
+    padding: 6px 14px; flex-shrink: 0;
+    border-bottom: 1px solid var(--border);
+    font-size: 12px;
+  }
+  .ds-item label { color: var(--muted); font-size: 10px; text-transform: uppercase; letter-spacing: 0.06em; display: block; margin-bottom: 2px; }
+  .ds-item .dsv  { color: var(--text); font-weight: bold; }
+
+  /* Sightings table */
+  .sightings-wrap { flex: 1; overflow-y: auto; }
+  .sightings-wrap table { width: 100%; border-collapse: collapse; font-size: 11px; }
+  .sightings-wrap thead th {
+    position: sticky; top: 0; background: #0d0d1e;
+    padding: 4px 10px; text-align: left; color: var(--muted);
+    border-bottom: 1px solid var(--border); white-space: nowrap; font-weight: normal;
+  }
+  .sightings-wrap thead th:not(:first-child) { text-align: right; }
+  .sightings-wrap tbody td { padding: 3px 10px; border-bottom: 1px solid #111126; }
+  .sightings-wrap tbody td:not(:first-child) { text-align: right; }
+  .sightings-wrap tbody tr:hover { background: #12122a; }
+</style>
+</head>
+<body>
+
+<div class="modal-overlay" id="modal-overlay">
+  <div class="modal">
+    <h2>⚠ System Control</h2>
+    <p id="modal-hostname" style="color:var(--muted);font-size:12px;margin-bottom:4px"></p>
+    <p>Choose an action</p>
+    <div class="modal-btns">
+      <button class="btn-cancel"   onclick="closeModal()">Cancel</button>
+      <button class="btn-reboot"   onclick="doShutdown('reboot')">Reboot</button>
+      <button class="btn-shutdown" onclick="doShutdown('shutdown')">Shutdown</button>
+    </div>
+  </div>
+</div>
+
+<header>
+  <h1>📡 WiFi Logger</h1>
+  <div class="stat">APs: <span id="ap-count">—</span></div>
+  <div class="stat">Sightings: <span id="sight-count">—</span></div>
+  <div class="stat">Tiles: <span id="tile-count">—</span></div>
+  <div class="stat">GPS: <span id="gps-status" class="gps-nofix">waiting…</span></div>
+  <div id="countdown">↻ 5s</div>
+  <button id="shutdown-btn" onclick="openModal()">⏻</button>
+</header>
+
+<div id="map"></div>
+
+<div class="toolbar">
+  <div class="filter-group">
+    <span style="font-size:11px;color:var(--muted)">🔍</span>
+    <input id="ssid-search" type="text" placeholder="Filter SSID…" autocomplete="off" spellcheck="false">
+    <button id="search-clear" onclick="clearSearch()" title="Clear">✕</button>
+  </div>
+  <div class="filter-group">
+    <select id="enc-filter" title="Filter by encryption">
+      <option value="">All enc</option>
+      <option value="OPEN">Open</option>
+      <option value="WEP">WEP</option>
+      <option value="WPA">WPA</option>
+      <option value="WPA/WPA2">WPA/WPA2</option>
+      <option value="WPA2">WPA2</option>
+      <option value="WPA3">WPA3</option>
+    </select>
+  </div>
+  <span id="search-count"></span>
+  <div class="toolbar-right">
+    <button id="centre-btn" onclick="handleCentreBtn()">⊕ Centre</button>
+    <span id="follow-indicator">one-shot</span>
+    <div class="progress-bar-wrap" id="progress-wrap">
+      <div class="progress-bar" id="progress-bar"></div>
+    </div>
+    <div id="cache-progress"></div>
+    <button class="tool-btn" id="cache-btn" onclick="cacheArea()">⬇ Cache Area</button>
+  </div>
+</div>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr>
+        <th>SSID</th><th>BSSID</th><th>Enc</th><th>Signal</th>
+        <th>Ch</th><th>Band</th><th>GPS</th><th>Last seen</th>
+      </tr>
+    </thead>
+    <tbody id="ap-tbody">
+      <tr><td colspan="8" style="color:var(--muted);padding:20px">Loading…</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<!-- Detail panel — slides up from bottom on AP row click -->
+<div id="detail-panel">
+  <div class="detail-inner">
+
+    <div class="detail-header">
+      <span class="detail-ssid"  id="d-ssid">—</span>
+      <span class="detail-bssid" id="d-bssid">—</span>
+      <span id="d-enc-badge"></span>
+      <button class="detail-close" onclick="closeDetail()" title="Close">✕</button>
+    </div>
+
+    <!-- Technical info row -->
+    <div class="detail-tech">
+      <div class="dt-block">
+        <label>Manufacturer</label>
+        <div class="dtv manuf" id="d-manuf">—</div>
+      </div>
+      <div class="dt-block">
+        <label>OUI</label>
+        <div class="dtv oui" id="d-oui">—</div>
+      </div>
+      <div class="dt-block">
+        <label>Band</label>
+        <div class="dtv" id="d-band">—</div>
+      </div>
+      <div class="dt-block">
+        <label>Channel · MHz</label>
+        <div class="dtv" id="d-chan-freq">—</div>
+      </div>
+      <div class="dt-block">
+        <label>Generation</label>
+        <div class="dtv gen" id="d-gen">—</div>
+      </div>
+      <div class="dt-block">
+        <label>SSID</label>
+        <div class="dtv" id="d-ssid-info">—</div>
+      </div>
+    </div>
+
+    <!-- Capability flags -->
+    <div class="cap-flags" id="d-cap-flags"></div>
+
+    <div class="detail-stats">
+      <div class="ds-item"><label>First seen</label><div class="dsv" id="d-first">—</div></div>
+      <div class="ds-item"><label>Last seen</label><div class="dsv"  id="d-last">—</div></div>
+      <div class="ds-item"><label>Sightings</label><div class="dsv" id="d-total">—</div></div>
+      <div class="ds-item"><label>GPS sightings</label><div class="dsv" id="d-gps">—</div></div>
+      <div class="ds-item"><label>Signal min</label><div class="dsv" id="d-sig-min">—</div></div>
+      <div class="ds-item"><label>Signal avg</label><div class="dsv" id="d-sig-avg">—</div></div>
+      <div class="ds-item"><label>Signal max</label><div class="dsv" id="d-sig-max">—</div></div>
+      <div class="ds-item"><label>Capabilities</label><div class="dsv" id="d-caps" style="font-size:11px;color:var(--muted)">—</div></div>
+    </div>
+
+    <div class="sightings-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Timestamp</th>
+            <th>Signal</th>
+            <th>Ch</th>
+            <th>Band</th>
+            <th>Latitude</th>
+            <th>Longitude</th>
+            <th>Alt</th>
+            <th>GPS</th>
+          </tr>
+        </thead>
+        <tbody id="d-sightings">
+          <tr><td colspan="8" style="color:var(--muted);padding:8px">Select an AP above</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+  </div>
+</div>
+
+<script src="/static/leaflet.js"></script>
+<script>
+// ── Encryption colours ────────────────────────────────────────────────────────
+const ENC_COLORS = {
+  OPEN:'#ef4444', WEP:'#f97316', WPA:'#eab308',
+  'WPA/WPA2':'#16a34a', WPA2:'#22c55e', WPA3:'#3b82f6',
+};
+
+// ── State ─────────────────────────────────────────────────────────────────────
+let map, markers = {}, mapCentered = false;
+let countdown = 5, countdownTimer, cachePolling;
+let followMode = false, lastStats = null;
+let allAPs = [], searchStr = '', encFilter = '';
+let selectedBssid = null;
+
+// ── Init ──────────────────────────────────────────────────────────────────────
+document.addEventListener('DOMContentLoaded', () => {
+  document.getElementById('modal-hostname').textContent = window.location.hostname;
+  initMap();
+  refresh();
+  startCountdown();
+
+  document.getElementById('ssid-search').addEventListener('input', e => {
+    searchStr = e.target.value.trim().toLowerCase();
+    document.getElementById('search-clear').style.display = searchStr ? 'inline' : 'none';
+    applyFilters();
+  });
+
+  document.getElementById('enc-filter').addEventListener('change', e => {
+    encFilter = e.target.value;
+    const el = e.target;
+    const col = ENC_COLORS[encFilter] || '';
+    el.style.borderColor = col;
+    el.style.color       = col;
+    applyFilters();
+  });
+});
+
+function clearSearch() {
+  searchStr = '';
+  document.getElementById('ssid-search').value = '';
+  document.getElementById('search-clear').style.display = 'none';
+  applyFilters();
+}
+
+// ── Filters ───────────────────────────────────────────────────────────────────
+function applyFilters() {
+  let f = allAPs;
+  if (searchStr) f = f.filter(ap => (ap.ssid || '').toLowerCase().includes(searchStr));
+  if (encFilter) f = f.filter(ap => ap.encryption === encFilter);
+  const countEl = document.getElementById('search-count');
+  countEl.textContent = (searchStr || encFilter) ? `${f.length} / ${allAPs.length}` : '';
+  renderTable(f);
+}
+
+// ── Map ───────────────────────────────────────────────────────────────────────
+function initMap() {
+  map = L.map('map', { zoomControl: true }).setView([48.137, 11.576], 13);
+  L.tileLayer('/tiles/{z}/{x}/{y}', {
+    attribution: '© <a href="https://www.openstreetmap.org/copyright" target="_blank">OpenStreetMap</a>',
+    maxZoom: 18,
+  }).addTo(map);
+  map.on('dragstart', () => { if (followMode) setFollowMode(false); });
+}
+
+// ── Refresh ───────────────────────────────────────────────────────────────────
+function startCountdown() {
+  countdown = 5; clearInterval(countdownTimer);
+  countdownTimer = setInterval(() => {
+    countdown--;
+    document.getElementById('countdown').textContent = `↻ ${countdown}s`;
+    if (countdown <= 0) { refresh(); countdown = 5; }
+  }, 1000);
+}
+
+function refresh() {
+  Promise.all([
+    fetch('/api/aps').then(r => r.json()),
+    fetch('/api/stats').then(r => r.json()),
+  ]).then(([aps, stats]) => {
+    lastStats = stats; allAPs = aps;
+    renderStats(stats);
+    applyFilters();
+    renderMarkers(aps, stats);
+    if (followMode && stats.gps && stats.gps.fix)
+      map.setView([stats.gps.lat, stats.gps.lon]);
+  }).catch(e => console.error(e));
+}
+
+function renderStats(s) {
+  document.getElementById('ap-count').textContent    = s.ap_count;
+  document.getElementById('sight-count').textContent = s.sighting_count;
+  document.getElementById('tile-count').textContent  = s.tile_count.toLocaleString();
+  const el = document.getElementById('gps-status');
+  if (s.gps && s.gps.fix) {
+    el.textContent = `${s.gps.lat.toFixed(5)}°N  ${s.gps.lon.toFixed(5)}°E`;
+    el.className   = 'gps-fix';
+  } else { el.textContent = 'No GPS fix'; el.className = 'gps-nofix'; }
+}
+
+// ── Table ─────────────────────────────────────────────────────────────────────
+function renderTable(filtered) {
+  const tbody = document.getElementById('ap-tbody');
+  if (allAPs.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="8" style="color:var(--muted);padding:20px">No APs detected yet</td></tr>';
+    return;
+  }
+  if (filtered.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="8" class="no-results">No APs match current filters</td></tr>';
+    return;
+  }
+  tbody.innerHTML = filtered.map(ap => {
+    const sel = ap.bssid === selectedBssid ? ' class="selected"' : '';
+    return `<tr${sel} onclick="selectAP('${escHtml(ap.bssid)}')">
+      <td>${ap.ssid ? escHtml(ap.ssid) : '<span class="hidden-ssid">(hidden)</span>'}</td>
+      <td style="font-family:monospace">${ap.bssid}</td>
+      <td>${encBadge(ap.encryption)}</td>
+      <td class="${sigClass(ap.signal_dbm)}">${ap.signal_dbm !== null ? ap.signal_dbm + ' dBm' : '<span style="color:var(--muted)">—</span>'}</td>
+      <td>${ap.channel ?? '<span style="color:var(--muted)">—</span>'}</td>
+      <td>${bandPill(ap.frequency_mhz)}</td>
+      <td class="${ap.gps_fix ? 'fix-yes' : 'fix-no'}">${ap.gps_fix ? '✓' : '·'}</td>
+      <td style="color:var(--muted)">${timeAgo(ap.last_seen)}</td>
+    </tr>`;
+  }).join('');
+}
+
+// ── Detail panel ──────────────────────────────────────────────────────────────
+function selectAP(bssid) {
+  selectedBssid = bssid;
+  // Re-render to update selected highlight
+  applyFilters();
+
+  // Open panel
+  document.getElementById('detail-panel').classList.add('open');
+
+  // Fetch detail
+  fetch(`/api/ap/${encodeURIComponent(bssid)}`)
+    .then(r => r.json())
+    .then(data => renderDetail(data))
+    .catch(e => console.error('detail fetch:', e));
+}
+
+function closeDetail() {
+  selectedBssid = null;
+  document.getElementById('detail-panel').classList.remove('open');
+  applyFilters();
+}
+
+function renderDetail(data) {
+  const ap    = data.ap;
+  const stats = data.stats;
+  const sigs  = data.sightings;
+  const tech  = data.technical || {};
+
+  // Header
+  document.getElementById('d-ssid').textContent   = ap.ssid ? escHtml(ap.ssid) : '(hidden)';
+  document.getElementById('d-bssid').textContent  = ap.bssid;
+  document.getElementById('d-enc-badge').innerHTML = encBadge(ap.encryption);
+
+  // Technical row
+  document.getElementById('d-manuf').textContent     = tech.manuf_long || '—';
+  document.getElementById('d-oui').textContent       = tech.oui || '—';
+  document.getElementById('d-band').textContent      = tech.band || '—';
+  document.getElementById('d-chan-freq').textContent  =
+    (tech.channel && tech.frequency_mhz)
+      ? `ch ${tech.channel}  ·  ${tech.frequency_mhz} MHz` : '—';
+  document.getElementById('d-gen').textContent       = tech.generation || '—';
+  document.getElementById('d-ssid-info').textContent =
+    tech.hidden_ssid
+      ? 'Hidden (not broadcast)'
+      : `Broadcast · ${tech.ssid_len} char${tech.ssid_len !== 1 ? 's' : ''}`;
+
+  // Capability flags
+  const capEl = document.getElementById('d-cap-flags');
+  const HIGHLIGHT = new Set(['QoS','short-slot','spectrum-mgmt','radio-measure','imm-BA','del-BA','APSD']);
+  if (tech.cap_flags && tech.cap_flags.length > 0) {
+    capEl.innerHTML = tech.cap_flags.map(f => {
+      const cls = HIGHLIGHT.has(f.raw) ? 'cap-flag highlight' : 'cap-flag';
+      return `<span class="${cls}" title="${f.raw}">${f.label}</span>`;
+    }).join('');
+  } else {
+    capEl.innerHTML = '<span style="color:var(--muted);font-size:11px">No capability flags stored</span>';
+  }
+
+  // Stats
+  setText('d-first',   fmtTs(ap.first_seen));
+  setText('d-last',    fmtTs(ap.last_seen));
+  setText('d-total',   stats.total_sightings ?? '—');
+  setText('d-gps',     stats.gps_sightings ?? '—');
+  setText('d-sig-min', stats.sig_min != null ? stats.sig_min + ' dBm' : '—');
+  setText('d-sig-avg', stats.sig_avg != null ? stats.sig_avg + ' dBm' : '—');
+  setText('d-sig-max', stats.sig_max != null ? stats.sig_max + ' dBm' : '—');
+  setText('d-caps',    ap.capabilities || '—');
+
+  // Sightings table
+  const tbody = document.getElementById('d-sightings');
+  if (!sigs || sigs.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="8" style="color:var(--muted);padding:8px">No sightings recorded</td></tr>';
+    return;
+  }
+  tbody.innerHTML = sigs.map(s => {
+    const sigCls = s.signal_dbm == null ? '' : s.signal_dbm > -60 ? 'sig-good' : s.signal_dbm > -80 ? 'sig-ok' : 'sig-weak';
+    const band   = s.frequency_mhz
+      ? (s.frequency_mhz >= 5000
+          ? `<span class="band band-5">${s.frequency_mhz}</span>`
+          : `<span class="band band-24">${s.frequency_mhz}</span>`)
+      : '—';
+    return `<tr>
+      <td style="color:var(--muted)">${fmtTs(s.timestamp)}</td>
+      <td class="${sigCls}">${s.signal_dbm != null ? s.signal_dbm + ' dBm' : '—'}</td>
+      <td style="color:var(--muted)">${s.channel ?? '—'}</td>
+      <td>${band}</td>
+      <td style="color:var(--muted)">${s.latitude  != null ? s.latitude.toFixed(6)  : '—'}</td>
+      <td style="color:var(--muted)">${s.longitude != null ? s.longitude.toFixed(6) : '—'}</td>
+      <td style="color:var(--muted)">${s.altitude_m != null ? s.altitude_m.toFixed(1) + ' m' : '—'}</td>
+      <td class="${s.gps_fix ? 'fix-yes' : 'fix-no'}">${s.gps_fix ? '✓' : '·'}</td>
+    </tr>`;
+  }).join('');
+}
+
+// ── Centre / Follow ───────────────────────────────────────────────────────────
+function handleCentreBtn() {
+  const gps = lastStats && lastStats.gps;
+  if (!followMode) {
+    if (gps && gps.fix) { map.setView([gps.lat, gps.lon]); setFollowMode(true); }
+  } else { setFollowMode(false); }
+}
+
+function setFollowMode(on) {
+  followMode = on;
+  const btn = document.getElementById('centre-btn');
+  const ind = document.getElementById('follow-indicator');
+  if (on) {
+    btn.textContent = '⊙ Following'; btn.classList.add('following');
+    ind.textContent = '● following';  ind.classList.add('active');
+  } else {
+    btn.textContent = '⊕ Centre'; btn.classList.remove('following');
+    ind.textContent = 'one-shot'; ind.classList.remove('active');
+  }
+}
+
+// ── Markers ───────────────────────────────────────────────────────────────────
+function renderMarkers(aps, stats) {
+  if (stats.gps && stats.gps.fix && !mapCentered) {
+    map.setView([stats.gps.lat, stats.gps.lon], 16);
+    mapCentered = true;
+  }
+  const seen = new Set();
+  aps.forEach(ap => {
+    if (ap.latitude == null || ap.longitude == null) return;
+    seen.add(ap.bssid);
+    const color = sigColor(ap.signal_dbm);
+    const isSelected = ap.bssid === selectedBssid;
+    const opts = {
+      radius: isSelected ? 8 : 5, fillColor: color,
+      color: isSelected ? '#fff' : '#fff',
+      weight: isSelected ? 2 : 1, fillOpacity: 0.85,
+    };
+    if (markers[ap.bssid]) {
+      markers[ap.bssid].setLatLng([ap.latitude, ap.longitude])
+        .setStyle(opts).setPopupContent(popupHtml(ap));
+    } else {
+      markers[ap.bssid] = L.circleMarker([ap.latitude, ap.longitude], opts)
+        .bindPopup(popupHtml(ap))
+        .on('click', () => selectAP(ap.bssid))
+        .addTo(map);
+    }
+  });
+  Object.keys(markers).forEach(b => {
+    if (!seen.has(b)) { markers[b].remove(); delete markers[b]; }
+  });
+}
+
+function popupHtml(ap) {
+  const ssid = ap.ssid ? `<b>${escHtml(ap.ssid)}</b>` : '<i>(hidden)</i>';
+  const sig  = ap.signal_dbm !== null ? `${ap.signal_dbm} dBm` : 'signal unknown';
+  const band = ap.frequency_mhz ? (ap.frequency_mhz >= 5000 ? '5 GHz' : '2.4 GHz') : '';
+  return `${ssid}<br><span style="font-family:monospace;font-size:11px">${ap.bssid}</span><br>
+    ${ap.encryption} · ${sig}<br>Ch ${ap.channel ?? '?'} ${band}<br>
+    <span style="color:#888;font-size:11px">${ap.last_seen}</span>`;
+}
+
+// ── Shutdown ──────────────────────────────────────────────────────────────────
+function openModal()  { document.getElementById('modal-overlay').classList.add('active'); }
+function closeModal() { document.getElementById('modal-overlay').classList.remove('active'); }
+function doShutdown(action) {
+  closeModal();
+  fetch('/api/shutdown', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({action}) })
+    .then(() => {
+      document.body.innerHTML = `<div style="display:flex;align-items:center;justify-content:center;height:100vh;color:#7070a0;font-family:monospace">
+        ${action==='reboot'?'↻ Rebooting…':'⏻ Shutting down…'}</div>`;
+    }).catch(()=>{});
+}
+
+// ── Cache ─────────────────────────────────────────────────────────────────────
+function cacheArea() {
+  document.getElementById('cache-btn').disabled = true;
+  document.getElementById('cache-progress').textContent = 'Requesting…';
+  fetch('/api/cache_area', { method:'POST', headers:{'Content-Type':'application/json'} })
+    .then(r => r.json()).then(data => {
+      if (data.error) {
+        document.getElementById('cache-progress').textContent = '⚠ ' + data.error;
+        document.getElementById('cache-btn').disabled = false;
+        return;
+      }
+      document.getElementById('progress-wrap').classList.add('active');
+      cachePolling = setInterval(() => {
+        fetch('/api/cache_status').then(r=>r.json()).then(s => {
+          const pct = s.total > 0 ? Math.round(s.done/s.total*100) : 0;
+          document.getElementById('progress-bar').style.width = pct + '%';
+          document.getElementById('cache-progress').textContent = `${s.message}  ${s.done}/${s.total} (${pct}%)`;
+          if (s.finished) {
+            clearInterval(cachePolling);
+            document.getElementById('cache-btn').disabled = false;
+            document.getElementById('progress-wrap').classList.remove('active');
+          }
+        });
+      }, 2000);
+    }).catch(err => {
+      document.getElementById('cache-progress').textContent = '⚠ ' + err;
+      document.getElementById('cache-btn').disabled = false;
+    });
+}
+
+// ── Helpers ───────────────────────────────────────────────────────────────────
+function encBadge(enc) {
+  const c = ENC_COLORS[enc] || '#6b7280';
+  return `<span class="badge" style="background:${c}">${enc || '?'}</span>`;
+}
+function bandPill(freq) {
+  if (!freq) return '<span style="color:var(--muted)">—</span>';
+  if (freq >= 5000) return `<span class="band band-5">5 GHz · ${freq}</span>`;
+  return `<span class="band band-24">2.4 GHz · ${freq}</span>`;
+}
+function sigColor(dbm) {
+  if (dbm == null) return '#6b7280';
+  if (dbm > -60)   return '#4ade80';
+  if (dbm > -80)   return '#fbbf24';
+  return '#f87171';
+}
+function sigClass(dbm) {
+  if (dbm == null) return '';
+  if (dbm > -60)   return 'sig-good';
+  if (dbm > -80)   return 'sig-ok';
+  return 'sig-weak';
+}
+function timeAgo(iso) {
+  if (!iso) return '—';
+  const sec = Math.floor((Date.now() - new Date(iso + (iso.endsWith('Z')?'':'Z'))) / 1000);
+  if (sec < 5)     return 'just now';
+  if (sec < 60)    return sec + 's ago';
+  if (sec < 3600)  return Math.floor(sec/60) + 'm ago';
+  if (sec < 86400) return Math.floor(sec/3600) + 'h ago';
+  return Math.floor(sec/86400) + 'd ago';
+}
+function fmtTs(iso) {
+  if (!iso) return '—';
+  const d = new Date(iso + (iso.endsWith('Z') ? '' : 'Z'));
+  return d.toLocaleString('sv').replace('T', ' ');  // YYYY-MM-DD HH:MM:SS
+}
+function setText(id, v) { document.getElementById(id).textContent = v; }
+function escHtml(s) {
+  return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+}
+</script>
+</body>
+</html>

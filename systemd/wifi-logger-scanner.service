@@ -1,0 +1,37 @@
+[Unit]
+Description=WiFi Logger — passive scanner (MT7612U monitor mode)
+Documentation=https://github.com/fotografm/wifi-logger
+After=gpsd.service network.target
+Wants=gpsd.service
+# Do not even attempt to start if MT7612U (wlan1) is not present.
+# The udev rule in /etc/udev/rules.d/99-wifi-logger.rules will start
+# this service automatically when the adapter is plugged in.
+ConditionPathExists=/sys/class/net/wlan1
+StartLimitBurst=3
+StartLimitIntervalSec=60
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/home/user/wifi-logger
+# ── Monitor mode setup ────────────────────────────────────────────────────────
+ExecStartPre=/usr/sbin/rfkill unblock all
+ExecStartPre=-/sbin/ip link set wlan1 down
+ExecStartPre=/usr/sbin/iw dev wlan1 set type monitor
+ExecStartPre=/sbin/ip link set wlan1 up
+ExecStart=/home/user/wifi-logger/venv/bin/python3 /home/user/wifi-logger/scanner.py
+# ── Restore managed mode on stop ──────────────────────────────────────────────
+ExecStopPost=-/sbin/ip link set wlan1 down
+ExecStopPost=-/usr/sbin/iw dev wlan1 set type managed
+ExecStopPost=-/sbin/ip link set wlan1 up
+# Restart on crash but do not hammer — 3 attempts per 60 seconds max.
+# If the adapter is unplugged while running, udev stops the service cleanly
+# and restarts it again when the adapter reappears.
+Restart=on-failure
+RestartSec=10
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=wifi-logger-scanner
+
+[Install]
+WantedBy=multi-user.target

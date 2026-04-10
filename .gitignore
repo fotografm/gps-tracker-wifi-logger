@@ -1,0 +1,10 @@
+db/*.db
+db/*.db-shm
+db/*.db-wal
+tiles/
+static/leaflet*
+static/marker*
+venv/
+__pycache__/
+*.pyc
+*.log

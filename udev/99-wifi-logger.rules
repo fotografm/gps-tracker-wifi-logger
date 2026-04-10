@@ -1,0 +1,15 @@
+# /etc/udev/rules.d/99-wifi-logger.rules
+# Automatically start/stop wifi-logger-scanner when MT7612U adapter
+# is plugged or unplugged, and restart gpsd when T-Beam reappears.
+
+# MT7612U (MediaTek AC1300) — wlan1 net interface appears
+ACTION=="add",    SUBSYSTEM=="net", KERNEL=="wlan1", \
+    RUN+="/bin/systemctl start wifi-logger-scanner.service"
+
+# MT7612U removed — stop scanner cleanly
+ACTION=="remove", SUBSYSTEM=="net", KERNEL=="wlan1", \
+    RUN+="/bin/systemctl stop wifi-logger-scanner.service"
+
+# T-Beam GPS (ttyACM0) plugged in — restart gpsd so it picks up the device
+ACTION=="add",    SUBSYSTEM=="tty", KERNEL=="ttyACM0", \
+    RUN+="/bin/systemctl restart gpsd.service"

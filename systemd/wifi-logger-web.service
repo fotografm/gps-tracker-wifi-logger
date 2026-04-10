@@ -1,0 +1,21 @@
+[Unit]
+Description=WiFi Logger — web interface (port 8091)
+Documentation=https://github.com/fotografm/wifi-logger
+After=wifi-logger-scanner.service network.target
+Wants=wifi-logger-scanner.service
+
+[Service]
+Type=simple
+User=user
+WorkingDirectory=/home/user/wifi-logger
+
+ExecStart=/home/user/wifi-logger/venv/bin/python3 /home/user/wifi-logger/web.py
+
+Restart=on-failure
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=wifi-logger-web
+
+[Install]
+WantedBy=multi-user.target
